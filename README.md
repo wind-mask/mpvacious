@@ -4,7 +4,7 @@
 
 https://github.com/user-attachments/assets/466d1aa7-c7d1-4ea2-a296-0835d3700962
 
-# mpvacious
+本仓库是 [Ajatt-Tools/mpvacious](https://github.com/Ajatt-Tools/mpvacious) 的 Fork 版本，专门针对**日语学习者观看双语字幕**的场景进行了优化。
 
 Mpvacious is a user script for [mpv](https://wiki.archlinux.org/title/Mpv)
 that offers utilities for creating and modifying Anki flashcards from movies and TV shows.
@@ -15,7 +15,7 @@ Watch a [📽️ video demonstration](https://ajatt.top/blog/vid/sentence_mining
 
 ✨ Ajatt-Tools is looking for **[new contributors](#contributing)**!
 
-## Requirements
+在观看带有中日双语字幕的视频时，自动识别并提取日语行，过滤掉翻译文字，让你专注于日语原文。
 
 You need to install some third-party programs before you install mpvacious.
 
@@ -54,15 +54,49 @@ You need to install some third-party programs before you install mpvacious.
 </tr>
 </table>
 
-Install all dependencies at once (on [Arch-based](https://www.parabola.nu/)
-[distros](https://www.gnu.org/distros/free-distros.en.html)):
+| 功能 | 说明 |
+|------|------|
+| **自动检测字幕类型** | 自动判断当前字幕是「纯日语」还是「双语」 |
+| **智能位置识别** | 自动判断日语行在上方还是下方 |
+| **假名检测** | 通过检测平假名/片假名来识别日语内容 |
+| **锁定机制** | 连续5次检测一致后锁定判定结果，避免误判 |
+| **标注行过滤** | 自动忽略 `(男)`、`[音楽]`、`（効果音）` 等标注行 |
+
+#### 工作原理
+
+1. **检测阶段**：脚本会观察字幕的行数和内容
+  - 单行有假名 → 计入纯日语证据
+  - 两行中只有一行有假名 → 计入双语证据，并记录日语位置
+  - 两行都有假名 → 计入纯日语证据
+
+2. **锁定阶段**：当某类证据累计达到5次时
+  - 锁定为「纯日语」模式：不做任何过滤
+  - 锁定为「双语」模式：自动过滤非日语行
+
+3. **过滤逻辑**（双语模式已锁定）：
+  - 单行：有假名保留，无假名过滤为空（视为纯翻译行）
+  - 双行：优先按假名检测，都没假名时按已知位置返回一行
+  - 3行：提取含假名的行，都没假名时返回原文
+  - 4行：分两组处理，每组按假名/位置返回一行
+  - 5行+：提取含假名的行，都没假名时返回原文
+
+### ⌨️ 新增快捷键
+
+| 快捷键 | 功能 |
+|--------|------|
+| `Alt+m` | 切换双语过滤（开启/关闭/重置检测） |
+| `Alt+d` | 调试面板：实时显示字幕过滤状态（再按关闭） |
+
+### 📊 菜单状态显示
+
+在 mpvacious 菜单（按 `a` 打开）中新增了双语过滤状态行：
 
 ```
 sudo pacman -Syu mpv curl xclip --needed
 trizen -S anki
 ```
 
-## Prerequisites
+### 🔧 其他改进
 
 * A guide on how to set up Anki can be found [on our site](https://tatsumoto.neocities.org/blog/setting-up-anki.html).
 * If you're on a [Windows](https://www.fsf.org/windows) or a [Windows-like](https://reactos.org/) machine,
@@ -73,16 +107,14 @@ trizen -S anki
 * Make sure that your build of mpv supports encoding of audio and images.
   This shell command can be used to test it.
 
-  ```
-  $ mpv 'test_video.mkv' --loop-file=no --frames=1 -o='test_image.jpg'
-  ```
+2. **换行符处理优化**
+  - 原行为：将换行符替换为空格
+  - 新行为：直接删除换行符
+  - 这对日语文本更合理，因为日语不使用空格分词
 
-  If the command fails, find a compatible build on the [mpv website](https://mpv.io/installation/)
-  or instead install FFmpeg and [enable FFmpeg support](#configuration) in `mpvacious`'s config file.
-* Most problems with adding audio or images to Anki cards can be fixed
-  by installing FFmpeg and enabling it settings.
+## 使用场景
 
-## Installation
+本 Fork 特别适合以下场景：
 
 There are multiple ways you can install `mpvacious`.
 
@@ -598,10 +630,14 @@ Also see: [Running tests](#running-tests).
 ## Running tests
 
 ```bash
-MPVACIOUS_TEST=TRUE mpv 'path/to/some/file.mkv'
+# Windows (portable_config)
+git clone https://github.com/YOUR_USERNAME/mpvacious.git "mpv目录/portable_config/scripts/subs2srs"
+
+# Linux
+git clone https://github.com/YOUR_USERNAME/mpvacious.git ~/.config/mpv/scripts/subs2srs
 ```
 
-The results will be printed to the console.
+## 配置
 
 ## Custom Subtitle Filtering
 
@@ -650,9 +686,7 @@ To use it, copy the example's logic into your `custom_subtitle_filter.lua` and m
 
 ## Hacking
 
-If you want to modify this script
-or make an entirely new one from scratch,
-these links may help.
+## 注意事项
 
 * https://mpv.io/manual/master/#lua-scripting
 * https://github.com/mpv-player/mpv/blob/master/player/lua/defaults.lua
