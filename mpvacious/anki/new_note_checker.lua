@@ -79,7 +79,9 @@ local function make_anki_new_note_checker()
                 -- Get note info to check if it matches the user's config
                 local note_fields = self.ankiconnect.get_note_fields(note_id)
                 -- Check if the note has the configured sentence field.
-                if not h.is_empty(note_fields) and note_fields[self.config.sentence_field] ~= nil and is_note_recent(note_id) and has_no_media(note_fields) then
+                -- 多字段支持：用第一个 sentence_field 来检查笔记是否匹配
+                local primary_sentence_field = h.parse_multi_fields(self.config.sentence_field)[1]
+                if not h.is_empty(note_fields) and note_fields[primary_sentence_field] ~= nil and is_note_recent(note_id) and has_no_media(note_fields) then
                     -- Note matches our criteria, update it (just like pressing Ctrl+M does).
                     table.insert(to_update, note_id)
                 end

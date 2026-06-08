@@ -101,12 +101,24 @@ local function make_exporter()
         return sub_text
     end
 
-    local function construct_note_fields(sub_text, secondary_text, snapshot_filename, audio_filename)
-        local ret = {
-            [self.config.sentence_field] = prepare_for_exporting(sub_text),
-        }
+    local function construct_note_fields(sub_text, secondary_text, chinese_text, snapshot_filename, audio_filename)
+        local ret = {}
+        -- sentence_field 支持逗号分隔的多字段输出
+        local sentence_fields = h.parse_multi_fields(self.config.sentence_field)
+        local prepared_sub = prepare_for_exporting(sub_text)
+        for _, field in ipairs(sentence_fields) do
+            ret[field] = prepared_sub
+        end
         if not h.is_empty(self.config.secondary_field) then
             ret[self.config.secondary_field] = prepare_for_exporting(secondary_text)
+        end
+        -- chinese_field 支持逗号分隔的多字段输出
+        if not h.is_empty(self.config.chinese_field) then
+            local chinese_fields = h.parse_multi_fields(self.config.chinese_field)
+            local prepared_chinese = prepare_for_exporting(chinese_text)
+            for _, field in ipairs(chinese_fields) do
+                ret[field] = prepared_chinese
+            end
         end
         if not h.is_empty(self.config.image_field) and not h.is_empty(snapshot_filename) then
             ret[self.config.image_field] = string.format(self.config.image_template, snapshot_filename)
@@ -154,21 +166,34 @@ local function make_exporter()
         -- adds support for TSCs
         -- https://tatsumoto-ren.github.io/blog/discussing-various-card-templates.html#targeted-sentence-cards
         -- if the target word was marked by Rikaitan, this function makes sure that the highlighting doesn't get erased.
+        -- TSC 支持仅对第一个 sentence_field 生效
 
-        if h.is_empty(stored_data[self.config.sentence_field]) then
+        local sentence_fields = h.parse_multi_fields(self.config.sentence_field)
+        local primary_field = sentence_fields[1]
+
+        if h.is_empty(stored_data[primary_field]) then
             -- sentence field is empty. can't continue.
             return new_data
-        elseif h.is_empty(new_data[self.config.sentence_field]) then
+        elseif h.is_empty(new_data[primary_field]) then
             -- *new* sentence field is empty, but old one contains data. don't delete the existing sentence.
-            new_data[self.config.sentence_field] = stored_data[self.config.sentence_field]
+            for _, field in ipairs(sentence_fields) do
+                if not h.is_empty(stored_data[field]) then
+                    new_data[field] = stored_data[field]
+                end
+            end
             return new_data
         end
 
-        local _, opentag, target, closetag, _ = stored_data[self.config.sentence_field]:match('^(.-)(<[^>]+>)(.-)(</[^>]+>)(.-)$')
+        local _, opentag, target, closetag, _ = stored_data[primary_field]:match('^(.-)(<[^>]+>)(.-)(</[^>]+>)(.-)$')
         if target then
-            local prefix, _, suffix = new_data[self.config.sentence_field]:match(table.concat { '^(.-)(', target, ')(.-)$' })
-            if prefix and suffix then
-                new_data[self.config.sentence_field] = table.concat { prefix, opentag, target, closetag, suffix }
+            -- 对所有 sentence_field 应用 TSC 高亮标记
+            for _, field in ipairs(sentence_fields) do
+                if not h.is_empty(new_data[field]) then
+                    local prefix, _, suffix = new_data[field]:match(table.concat { '^(.-)(', target, ')(.-)$' })
+                    if prefix and suffix then
+                        new_data[field] = table.concat { prefix, opentag, target, closetag, suffix }
+                    end
+                end
             end
         end
         return new_data
@@ -228,13 +253,27 @@ local function make_exporter()
 
     local function join_fields(new_data, stored_data)
         fail_if_not_ready()
-        for _, field in pairs { self.config.audio_field, self.config.image_field, self.config.miscinfo_field } do
+        -- 收集所有需要合并的非文本字段名（包括多字段展开后的）
+        local fields_to_join = { self.config.audio_field, self.config.image_field, self.config.miscinfo_field }
+        -- 展开 chinese_field 的多字段
+        if not h.is_empty(self.config.chinese_field) then
+            for _, field in ipairs(h.parse_multi_fields(self.config.chinese_field)) do
+                table.insert(fields_to_join, field)
+            end
+        end
+        for _, field in pairs(fields_to_join) do
             if not h.is_empty(field) then
                 new_data[field] = join_field_content(h.table_get(new_data, field, ""), h.table_get(stored_data, field, ""))
             end
         end
 
-        for _, field in pairs { self.config.sentence_field, self.config.secondary_field } do
+        -- 处理文本字段，使用 plaintext_compare 以剥离 HTML 标签后比较
+        local text_fields = {}
+        for _, field in ipairs(h.parse_multi_fields(self.config.sentence_field)) do
+            table.insert(text_fields, field)
+        end
+        table.insert(text_fields, self.config.secondary_field)
+        for _, field in pairs(text_fields) do
             if not h.is_empty(field) then
                 -- Strip html tags to compare text only.
                 new_data[field] = join_field_content(h.table_get(new_data, field, ""), h.table_get(stored_data, field, ""), { plaintext_compare = true })
@@ -261,10 +300,14 @@ local function make_exporter()
                 end
             end
         end
-        -- If the text is still empty, put some dummy text to let the user know why
-        -- there's no text in the sentence field.
-        if h.is_empty(new_data[self.config.sentence_field]) then
-            new_data[self.config.sentence_field] = string.format("mpvacious wasn't able to grab subtitles (%s)", os.time())
+        -- 如果所有 sentence_field 的文本都为空，用占位文本填充
+        local sentence_fields = h.parse_multi_fields(self.config.sentence_field)
+        local primary_field = sentence_fields[1]
+        if h.is_empty(new_data[primary_field]) then
+            local placeholder = string.format("mpvacious wasn't able to grab subtitles (%s)", os.time())
+            for _, field in ipairs(sentence_fields) do
+                new_data[field] = placeholder
+            end
         end
         return new_data
     end
@@ -309,7 +352,7 @@ local function make_exporter()
 
         local snapshot = self.encoder.snapshot.create_job(sub)
         local audio = self.encoder.audio.create_job(sub, audio_padding())
-        local new_data = construct_note_fields(sub['text'], sub['secondary'], snapshot.filename, audio.filename)
+        local new_data = construct_note_fields(sub['text'], sub['secondary'], sub['chinese'], snapshot.filename, audio.filename)
         local create_files_countdown = dec_counter.new(2).on_finish(h.as_callback(change_fields, note_ids, new_data, overwrite))
 
         snapshot.on_finish(create_files_countdown.decrease).run_async()
@@ -345,7 +388,7 @@ local function make_exporter()
         audio.run_async()
 
         local first_field = self.ankiconnect.get_first_field(self.config.model_name)
-        local note_fields = construct_note_fields(sub['text'], sub['secondary'], snapshot.filename, audio.filename)
+        local note_fields = construct_note_fields(sub['text'], sub['secondary'], sub['chinese'], snapshot.filename, audio.filename)
 
         if not h.is_empty(first_field) and h.is_empty(note_fields[first_field]) then
             note_fields[first_field] = "[empty]"

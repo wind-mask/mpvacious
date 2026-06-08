@@ -11,6 +11,7 @@ local h = require('helpers')
 local Subtitle = {
     ['text'] = '',
     ['secondary'] = '',
+    ['chinese'] = '',
     ['start'] = -1,
     ['end'] = -1,
     ['is_secondary'] = false,
@@ -30,8 +31,11 @@ function Subtitle:now(secondary)
     -- 原因：1. 副字幕通常是纯翻译，会污染检测计数器
     --       2. 双语模式下单行无假名内容会被过滤为空，导致副字幕丢失
     local text = secondary and raw_text or h.get_japanese_from_subtext(raw_text)
+    -- 从主字幕中提取中文行（依赖 get_japanese_from_subtext 先完成检测）
+    local chinese = (not secondary) and h.get_chinese_from_subtext(raw_text) or ''
     local this = self:new {
         ['text'] = text,
+        ['chinese'] = chinese,
         ['start'] = mp.get_property_number(prefix .. "sub-start"),
         ['end'] = mp.get_property_number(prefix .. "sub-end"),
         ['is_secondary'] = (secondary and true or false),

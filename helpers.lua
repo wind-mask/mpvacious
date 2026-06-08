@@ -459,6 +459,133 @@ this.get_japanese_from_subtext = function(text)
     return text
 end
 
+-- 从两行中提取中文行（与 extract_jp_from_pair 对称）
+local function extract_chinese_from_pair(line1, line2)
+    local line1_is_jp = this.isJapanese(line1)
+    local line2_is_jp = this.isJapanese(line2)
+
+    -- 如果只有一行有假名，返回另一行（没假名的就是中文）
+    if line1_is_jp and not line2_is_jp then
+        return line2
+    elseif line2_is_jp and not line1_is_jp then
+        return line1
+    end
+
+    -- 两行都有假名或都没有假名时，按位置返回（日语对面的那行）
+    if jp_position == "top" then
+        return line2
+    elseif jp_position == "bottom" then
+        return line1
+    else
+        -- 无法区分，返回两行
+        return line1 .. "\n" .. line2
+    end
+end
+
+-- 从双语字幕中提取中文行（与 filter_bilingual_subtitle 对称）
+this.filter_chinese_subtitle = function(text)
+    if text == nil or text == "" then
+        return ""
+    end
+
+    if not filter_enabled then
+        return ""
+    end
+
+    -- 纯日语字幕没有中文行
+    if subtitle_type == "monolingual" then
+        return ""
+    end
+
+    -- 未锁定时也无法提取
+    if subtitle_type ~= "bilingual" then
+        return ""
+    end
+
+    local lines = {}
+    for line in string.gmatch(text, "[^\n]+") do
+        table.insert(lines, line)
+    end
+
+    local line_count = #lines
+    if line_count == 0 then
+        return ""
+    end
+
+    if line_count == 1 then
+        -- 单行：如果没有假名就是中文
+        if not this.isJapanese(lines[1]) then
+            return lines[1]
+        else
+            return ""
+        end
+    elseif line_count == 2 then
+        return extract_chinese_from_pair(lines[1], lines[2])
+    elseif line_count == 3 then
+        -- 3行：提取没有假名的行
+        local cn_lines = {}
+        for _, line in ipairs(lines) do
+            if not this.isJapanese(line) then
+                table.insert(cn_lines, line)
+            end
+        end
+        if #cn_lines > 0 then
+            return table.concat(cn_lines, "\n")
+        else
+            return ""
+        end
+    elseif line_count == 4 then
+        -- 4行通常是两个人的对话，各自带翻译
+        local cn1 = extract_chinese_from_pair(lines[1], lines[2])
+        local cn2 = extract_chinese_from_pair(lines[3], lines[4])
+        return cn1 .. "　" .. cn2
+    end
+
+    -- 超过4行：提取没有假名的行
+    local cn_lines = {}
+    for _, line in ipairs(lines) do
+        if not this.isJapanese(line) then
+            table.insert(cn_lines, line)
+        end
+    end
+    if #cn_lines > 0 and #cn_lines < line_count then
+        return table.concat(cn_lines, "\n")
+    end
+
+    return ""
+end
+
+-- 完整的中文行提取（在 Subtitle:now() 中调用）
+-- 依赖 get_japanese_from_subtext 先调用以完成检测
+this.get_chinese_from_subtext = function(text)
+    if text == nil or text == "" then
+        return ""
+    end
+
+    if not filter_enabled then
+        return ""
+    end
+
+    return this.filter_chinese_subtitle(text)
+end
+
+-- 解析逗号分隔的多字段名，返回字段名数组
+-- 例如 "Expression,Sentence" → {"Expression", "Sentence"}
+-- 空字符串返回空数组
+this.parse_multi_fields = function(field_str)
+    if this.is_empty(field_str) then
+        return {}
+    end
+    local fields = {}
+    for field in string.gmatch(field_str, "[^,]+") do
+        field = field:match("^%s*(.-)%s*$")  -- trim
+        if field ~= "" then
+            table.insert(fields, field)
+        end
+    end
+    return fields
+end
+
 -- 检查3字节UTF-8字符是否为假名
 this.isKana = function(byte1, byte2, byte3)
     -- 平假名范围: ぁ (U+3041) 到 み (U+307F)

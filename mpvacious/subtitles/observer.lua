@@ -18,8 +18,10 @@ local self = {}
 
 local dialogs = sub_list.new()
 local secondary_dialogs = sub_list.new()
+local chinese_dialogs = sub_list.new()
 local all_dialogs = sub_list.new()
 local all_secondary_dialogs = sub_list.new()
+local all_chinese_dialogs = sub_list.new()
 local user_timings = timings.new()
 local autoclip_method = new_autoclip_method_selector.new()
 
@@ -124,6 +126,18 @@ end
 local function append_primary_sub()
     local current_sub = Subtitle:now()
     all_dialogs.insert(current_sub)
+    -- 中文行与主字幕共享时间轴，但 text 替换为 chinese 字段
+    if current_sub then
+        local chinese_sub = Subtitle:new {
+            ['text'] = current_sub['chinese'] or '',
+            ['start'] = current_sub['start'],
+            ['end'] = current_sub['end'],
+        }
+        all_chinese_dialogs.insert(chinese_sub)
+        if append_dialogue then
+            chinese_dialogs.insert(chinese_sub)
+        end
+    end
     if append_dialogue and dialogs.insert(current_sub) then
         self.menu:update()
     elseif self.menu and self.menu.active then
@@ -210,35 +224,6 @@ local function ensure_goldendict_running()
     end
 end
 
-------------------------------------------------------------
--- autoclip methods
-
-autoclip_method = (function()
-    local methods = { 'clipboard', 'goldendict', 'custom_command', }
-    local current_method = switch.new(methods)
-
-    local function call()
-        local cur_lines = current_subtitle_lines()
-        if h.is_empty(cur_lines) then
-            return
-        end
-
-        if current_method.get() == 'clipboard' then
-            self.copy_to_clipboard("autocopy action", cur_lines.primary)
-        elseif current_method.get() == 'goldendict' then
-            h.subprocess_detached({ 'goldendict', cur_lines.primary }, on_external_finish)
-        elseif current_method.get() == 'custom_command' then
-            call_external_command(cur_lines)
-        end
-    end
-
-    return {
-        call = call,
-        get = current_method.get,
-        bump = current_method.bump,
-        set = current_method.set,
-    }
-end)()
 
 local function copy_subtitle(subtitle_id)
     -- subtitle_id = "secondary-sub-text" or "sub-text"
@@ -324,6 +309,7 @@ self.collect_from_all_dialogues = function(n_lines)
     local current_secondary_sub = Subtitle:now('secondary')
     all_dialogs.insert(current_sub)
     all_secondary_dialogs.insert(current_secondary_sub)
+    -- 中文行已在 append_primary_sub 中插入
     if current_sub == nil then
         return Subtitle:new() -- return a default empty new Subtitle to let consumer handle
     end
@@ -334,9 +320,21 @@ self.collect_from_all_dialogues = function(n_lines)
     else
         secondary_text, _ = all_secondary_dialogs.get_n_text(current_secondary_sub, n_lines) -- we'll use main sub's timing
     end
+    -- 收集中文行
+    local chinese_text = ''
+    if not all_chinese_dialogs.is_empty() then
+        local chinese_sub = Subtitle:new {
+            ['text'] = current_sub['chinese'] or '',
+            ['start'] = current_sub['start'],
+            ['end'] = current_sub['end'],
+        }
+        all_chinese_dialogs.insert(chinese_sub)
+        chinese_text, _ = all_chinese_dialogs.get_n_text(chinese_sub, n_lines)
+    end
     return Subtitle:new {
         ['text'] = text,
         ['secondary'] = secondary_text,
+        ['chinese'] = chinese_text,
         ['start'] = current_sub['start'],
         ['end'] = end_sub['end'],
     }
@@ -351,9 +349,21 @@ self.collect_from_current = function()
     if secondary_dialogs.is_empty() then
         secondary_dialogs.insert(Subtitle:now('secondary'))
     end
+    -- 中文行：如果为空，从当前主字幕获取
+    if chinese_dialogs.is_empty() then
+        local current = Subtitle:now()
+        if current then
+            chinese_dialogs.insert(Subtitle:new {
+                ['text'] = current['chinese'] or '',
+                ['start'] = current['start'],
+                ['end'] = current['end'],
+            })
+        end
+    end
     return Subtitle:new {
         ['text'] = dialogs.get_text(),
         ['secondary'] = secondary_dialogs.get_text(),
+        ['chinese'] = chinese_dialogs.get_text(),
         ['start'] = self.get_timing('start'),
         ['end'] = self.get_timing('end'),
     }
@@ -390,12 +400,14 @@ self.clear = function()
     append_dialogue = false
     dialogs = sub_list.new()
     secondary_dialogs = sub_list.new()
+    chinese_dialogs = sub_list.new()
     user_timings = timings.new()
 end
 
 self.clear_all_dialogs = function()
     all_dialogs = sub_list.new()
     all_secondary_dialogs = sub_list.new()
+    all_chinese_dialogs = sub_list.new()
 end
 
 self.clear_and_notify = function()
